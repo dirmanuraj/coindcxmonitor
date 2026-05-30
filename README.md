@@ -29,14 +29,16 @@ COINDCX_API_KEY=xxx COINDCX_API_SECRET=yyy npm start
 # open http://localhost:3000
 ```
 
-## Notes / things you may need to tweak
-- **Trade-history endpoint**: the monthly P/L uses
-  `POST /exchange/v1/derivatives/futures/trades`. If your account's API returns
-  a 404 or different field names, edit only the marked block in `server.js`
-  (`/api/trades-month`). The UI shows the raw error so you can see what to fix.
-- **Balance**: reads the INR wallet from `/exchange/v1/users/balances`. Flip the
-  **Manual portfolio** toggle anytime to type a number instead.
+## Notes / troubleshooting
+- **Balance** now reads your **futures wallet** (`/derivatives/futures/wallets`)
+  and falls back to spot. Shows INR, plus any USDT margin. Flip the **Manual
+  portfolio** toggle to type a number instead.
+- **Monthly P/L** tries several known trade-history request shapes and uses
+  whichever your account accepts.
+- **If balance or P/L still looks wrong**, open `/api/debug` on your deployed URL
+  (e.g. `https://your-app.up.railway.app/api/debug`). It prints the status,
+  field names, and a one-row sample of each private endpoint — no secrets. Share
+  that output and the exact endpoint/fields can be locked in.
 - **Gainers** come from the public ticker (`change_24_hour`), all markets.
-- **Stochastic 7/3/10** = %K length 7, %K smoothing 3, %D smoothing 10, computed
-  server-side from candles.
+- **Stochastic 7/3/10** = %K length 7, %K smoothing 3, %D smoothing 10.
 - Projections assume every trade wins. One loss resets the path.

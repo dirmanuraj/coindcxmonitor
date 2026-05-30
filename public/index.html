@@ -304,7 +304,7 @@ async function loadPnl(){
   try{
     $('pnlErr').textContent='';
     const r=await fetch('/api/trades-month'); const d=await r.json();
-    if(d.error){ $('pnlErr').textContent='Account data: '+d.error+' — check API key permissions/endpoint.'; return; }
+    if(d.error){ $('pnlErr').innerHTML='Trade history: '+d.error+' — open <a href="/api/debug" target="_blank" style="color:#0a84ff">/api/debug</a> and share the output to pin the exact endpoint.'; return; }
     const net=d.netPnl||0;
     $('pnlGrid').innerHTML=
       `<div class="stat"><div class="v ${net>=0?'pos':'neg'}">${fmtP(net)}</div><div class="l">Net P/L (after fees)</div></div>`+
@@ -317,11 +317,11 @@ async function loadPnl(){
 async function loadBalance(){
   try{
     const r=await fetch('/api/balances'); const d=await r.json();
-    if(d.error || !Array.isArray(d)) { $('balSrc').textContent = manual?'manual mode':'set API key on server to auto-load'; return; }
-    // sum INR-equivalent free+locked of INR wallet (futures margin lives in INR/USDT)
-    const inr = d.find(b=>b.currency==='INR');
-    const bal = inr ? (parseFloat(inr.balance)+parseFloat(inr.locked_balance||0)) : null;
-    if(bal!=null){ liveBalance=bal; $('balSrc').textContent='live · CoinDCX INR wallet'; }
+    if(d.error){ $('balSrc').textContent = manual?'manual mode':('balance: '+d.error); return; }
+    const bal = (d.inr||0);
+    liveBalance = bal;
+    const extra = d.usdt>0 ? (' · +'+d.usdt.toFixed(2)+' USDT') : '';
+    if(!manual) $('balSrc').textContent = 'live · '+(d.source||'CoinDCX')+extra;
     if(!manual) recompute();
   }catch(e){ $('balSrc').textContent = manual?'manual mode':'API not connected'; }
 }
