@@ -321,7 +321,10 @@ async function loadBalance(){
     const bal = (d.inr||0);
     liveBalance = bal;
     const extra = d.usdt>0 ? (' · +'+d.usdt.toFixed(2)+' USDT') : '';
-    if(!manual) $('balSrc').textContent = 'live · '+(d.source==='none'?'no wallet funds found':d.source)+extra;
+    if(!manual){
+      if(d.hint){ $('balSrc').innerHTML='<span style="color:#ffd60a">'+d.hint+'</span>'; }
+      else { $('balSrc').textContent='live · '+(d.source==='none'?'no wallet funds found':d.source)+extra; }
+    }
     if(!manual) recompute();
   }catch(e){ $('balSrc').textContent = manual?'manual mode':'API not connected'; }
 }

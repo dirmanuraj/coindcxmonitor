@@ -103,12 +103,14 @@ function stochastic(c, kLen, kSmooth, dSmooth) {
 /* =========================  PRIVATE  ========================= */
 
 /* Balance: sum INR (+USDT) across ALL wallets — spot AND futures.
-   Does not stop at the first source; aggregates every wallet that responds. */
+   Aggregates every wallet that responds, and reports the futures call
+   status so the UI can flag a permission problem instead of hiding it. */
 app.get('/api/balances', async (req, res) => {
   try {
     let inr = 0, usdt = 0;
-    const sources = [];     // which endpoints contributed
-    const seen = new Set(); // avoid double-counting the same wallet across variants
+    const sources = [];
+    const seen = new Set();
+    let futuresStatus = null, futuresMsg = '';
 
     const absorb = (label, list) => {
       let added = false;
@@ -126,11 +128,9 @@ app.get('/api/balances', async (req, res) => {
       if (added) sources.push(label);
     };
 
-    // spot
     const spot = await signedPost('/exchange/v1/users/balances');
     if (spot.ok && Array.isArray(spot.data)) absorb('spot', spot.data);
 
-    // futures wallet — try several known shapes; absorb whichever return data
     const fcands = [
       { endpoint: '/exchange/v1/derivatives/futures/wallets' },
       { endpoint: '/exchange/v1/derivatives/futures/wallets', body: { margin_currency_short_name: 'INR' } },
@@ -138,10 +138,18 @@ app.get('/api/balances', async (req, res) => {
     ];
     for (const c of fcands) {
       const r = await signedPost(c.endpoint, c.body || {});
-      if (r.ok) absorb('futures', arr(r.data));
+      if (futuresStatus === null) { futuresStatus = r.status; futuresMsg = (r.data && (r.data.message || r.data.error)) || ''; }
+      if (r.ok) { futuresStatus = r.status; absorb('futures', arr(r.data)); }
     }
 
-    res.json({ inr, usdt, source: sources.join(' + ') || 'none' });
+    let hint = '';
+    if (inr === 0 && usdt === 0 && futuresStatus && futuresStatus !== 200) {
+      hint = (futuresStatus === 401 || futuresStatus === 403)
+        ? 'futures rejected (' + futuresStatus + ') — enable the Futures permission on your CoinDCX API key'
+        : 'futures call returned ' + futuresStatus + (futuresMsg ? ' · ' + futuresMsg : '');
+    }
+
+    res.json({ inr, usdt, source: sources.join(' + ') || 'none', futuresStatus, hint });
   } catch (e) { res.status(502).json({ error: e.message }); }
 });
 
@@ -197,6 +205,9 @@ app.get('/api/trades-month', async (req, res) => {
 app.get('/api/debug', async (req, res) => {
   const eps = [
     { endpoint: '/exchange/v1/derivatives/futures/wallets' },
+    { endpoint: '/exchange/v1/derivatives/futures/wallets', body: { margin_currency_short_name: 'INR' } },
+    { endpoint: '/exchange/v1/derivatives/futures/wallets/details' },
+    { endpoint: '/exchange/v1/derivatives/futures/balances' },
     { endpoint: '/exchange/v1/users/balances' },
     { endpoint: '/exchange/v1/derivatives/futures/trades', body: { limit: 5 } },
     { endpoint: '/exchange/v1/derivatives/futures/trades', body: {} },
