@@ -102,42 +102,46 @@ function stochastic(c, kLen, kSmooth, dSmooth) {
 
 /* =========================  PRIVATE  ========================= */
 
-/* Balance: read the FUTURES wallet (your trading funds live here),
-   fall back to spot balances. Returns INR + USDT + total INR-equivalent. */
+/* Balance: sum INR (+USDT) across ALL wallets — spot AND futures.
+   Does not stop at the first source; aggregates every wallet that responds. */
 app.get('/api/balances', async (req, res) => {
   try {
-    const futures = await tryAll([
-      { endpoint: '/exchange/v1/derivatives/futures/wallets' },
-      { endpoint: '/exchange/v1/derivatives/futures/wallets', body: { page: '1', size: '50' } },
-    ]);
+    let inr = 0, usdt = 0;
+    const sources = [];     // which endpoints contributed
+    const seen = new Set(); // avoid double-counting the same wallet across variants
 
-    let inr = 0, usdt = 0, source = 'none';
-    if (futures.hit) {
-      source = 'futures wallet';
-      arr(futures.data).forEach(w => {
-        const cur = (w.currency_short_name || w.asset || w.currency || '').toUpperCase();
-        const bal = parseFloat(w.balance ?? w.available_balance ?? 0) || 0;
-        const lk  = parseFloat(w.locked_balance ?? w.locked ?? 0) || 0;
-        if (cur === 'INR')  inr  += bal + lk;
-        if (cur === 'USDT') usdt += bal + lk;
+    const absorb = (label, list) => {
+      let added = false;
+      list.forEach(w => {
+        const cur = (w.currency_short_name || w.asset || w.currency || w.margin_currency_short_name || '').toUpperCase();
+        const bal = (parseFloat(w.balance ?? w.available_balance ?? w.available ?? 0) || 0)
+                  + (parseFloat(w.locked_balance ?? w.locked ?? w.in_order ?? 0) || 0);
+        if (!cur || bal <= 0) return;
+        const key = label + ':' + cur + ':' + bal;
+        if (seen.has(key)) return;
+        seen.add(key);
+        if (cur === 'INR')  { inr  += bal; added = true; }
+        if (cur === 'USDT') { usdt += bal; added = true; }
       });
+      if (added) sources.push(label);
+    };
+
+    // spot
+    const spot = await signedPost('/exchange/v1/users/balances');
+    if (spot.ok && Array.isArray(spot.data)) absorb('spot', spot.data);
+
+    // futures wallet — try several known shapes; absorb whichever return data
+    const fcands = [
+      { endpoint: '/exchange/v1/derivatives/futures/wallets' },
+      { endpoint: '/exchange/v1/derivatives/futures/wallets', body: { margin_currency_short_name: 'INR' } },
+      { endpoint: '/exchange/v1/derivatives/futures/wallets', body: { margin_currency_short_name: 'USDT' } },
+    ];
+    for (const c of fcands) {
+      const r = await signedPost(c.endpoint, c.body || {});
+      if (r.ok) absorb('futures', arr(r.data));
     }
 
-    // fall back to spot if futures wallet gave nothing
-    if (inr === 0 && usdt === 0) {
-      const spot = await signedPost('/exchange/v1/users/balances');
-      if (spot.ok && Array.isArray(spot.data)) {
-        source = 'spot wallet';
-        spot.data.forEach(b => {
-          const cur = (b.currency || '').toUpperCase();
-          const bal = parseFloat(b.balance || 0) + parseFloat(b.locked_balance || 0);
-          if (cur === 'INR')  inr  += bal;
-          if (cur === 'USDT') usdt += bal;
-        });
-      }
-    }
-
-    res.json({ inr, usdt, source });
+    res.json({ inr, usdt, source: sources.join(' + ') || 'none' });
   } catch (e) { res.status(502).json({ error: e.message }); }
 });
 
@@ -162,8 +166,12 @@ app.get('/api/trades-month', async (req, res) => {
     }
 
     const list = arr(result.data);
-    const tsOf = t => { const v = t.created_at || t.timestamp || t.updated_at || t.created_at_ms || t.time || 0; return v > 1e12 ? v : v * 1000; };
-    const pnlOf = t => parseFloat(t.pnl ?? t.realized_pnl ?? t.realised_pnl ?? t.profit ?? t.amount ?? 0) || 0;
+    const tsOf = t => {
+      let v = t.created_at ?? t.timestamp ?? t.updated_at ?? t.created_at_ms ?? t.time ?? t.trade_time ?? t.executed_at ?? 0;
+      if (typeof v === 'string') { const n = Date.parse(v); v = isNaN(n) ? (parseFloat(v) || 0) : n; }
+      return v > 1e12 ? v : v * 1000;
+    };
+    const pnlOf = t => parseFloat(t.pnl ?? t.realized_pnl ?? t.realised_pnl ?? t.profit ?? t.pl ?? t.amount ?? 0) || 0;
     const feeOf = t => parseFloat(t.fee ?? t.fee_amount ?? t.commission ?? 0) || 0;
 
     const month = list.filter(t => tsOf(t) >= start);
